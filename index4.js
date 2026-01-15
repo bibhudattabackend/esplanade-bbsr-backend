@@ -88,7 +88,8 @@ const FloorData = mongoose.model('FloorData', FloorDataSchema)
 app.use(
   cors({
     origin: [
-      "http://172.29.240.1:5173", // Development/Local IP (note: removed trailing '/')
+      "http://172.29.240.1:5173",
+      "http://localhost:5173", // Development/Local IP (note: removed trailing '/')
       "https://nexusesplanade-bbsr.org"         // Production Domain (use 'https' for production)
     ],
     methods: "GET,POST,PATCH",
