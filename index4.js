@@ -91,7 +91,7 @@ app.use(
       "http://172.29.240.1:5173", // Development/Local IP (note: removed trailing '/')
       "https://nexusesplanade-bbsr.org"         // Production Domain (use 'https' for production)
     ],
-    methods: "GET,POST",
+    methods: "GET,POST,PATCH",
   })
 )
 
@@ -188,7 +188,7 @@ const ChatHistory = mongoose.model('ChatHistory', chatSchema)
 
 
 // ========== MAIN CHAT ENDPOINT ==========
-app.post("/api/chat", async (req, res) => {
+app.post("/api/chat1", async (req, res) => {
   const { prompt, history = [], userId = "anonymous" } = req.body // 👈 Added userId for history tracking
   console.log("🧑‍🦰 User Prompt:", prompt)
 
@@ -330,6 +330,141 @@ app.get("/api/getLatestFloorData", async (req, res) => {
     return res.status(500).json({ error: "Failed to fetch data from the database." })
   }
 })
+const VideoSchema = new mongoose.Schema({
+  title: {
+    type: String,
+    required: true,
+    trim: true
+  },
+  url: {
+    type: String, // This will be the secure_url from Cloudinary
+    required: true
+  },
+  cloudinaryId: {
+    type: String, // Store the public_id to allow for easy deletion/editing
+    required: true
+  },
+  sequence: {
+    type: Number,
+    default: 0,
+    required: true
+  },
+  isActive: {
+    type: Boolean,
+    default: true // Allows admin to temporarily hide a video without deleting it
+  },
+  duration: {
+    type: Number, // Optional: useful for progress bars or UI estimates
+    default: 0
+  },
+  createdAt: {
+    type: Date,
+    default: Date.now
+  }
+})
+
+// Indexing sequence for faster sorting during GET requests
+VideoSchema.index({ sequence: 1 })
+
+const Video = mongoose.model('Video', VideoSchema)
+import { v2 as cloudinary } from 'cloudinary'
+import { CloudinaryStorage } from 'multer-storage-cloudinary'
+import multer from 'multer'
+
+// ========== CLOUDINARY CONFIG ==========
+cloudinary.config({
+  cloud_name: process.env.CLOUD_NAME,
+  api_key: process.env.API_KEY,
+  api_secret: process.env.API_SECRET
+})
+
+const storage = new CloudinaryStorage({
+  cloudinary: cloudinary,
+  params: {
+    resource_type: 'video', // 👈 Crucial for video files
+    folder: 'kiosk_videos',
+    format: 'mp4',
+  },
+})
+
+const upload = multer({ storage })
+
+// ========== VIDEO ROUTES ==========
+
+// 1. Upload Video & Save to DB
+app.post('/api/videos/upload', upload.single('video'), async (req, res) => {
+  try {
+    const { title, sequence } = req.body
+
+    if (!req.file) {
+      return res.status(400).json({ error: "No video file provided" })
+    }
+
+    const newVideo = await Video.create({
+      url: req.file.path,            // The Cloudinary URL
+      cloudinaryId: req.file.filename, // The public_id for deletion
+      title: title || req.file.originalname,
+      sequence: parseInt(sequence) || 0
+    })
+
+    res.status(201).json(newVideo)
+  } catch (err) {
+    console.error("Upload Error:", err)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// 2. Get All Videos (Sorted)
+app.get('/api/videos', async (req, res) => {
+  try {
+    const playlist = await Video.find().sort({ sequence: 1 })
+    res.json(playlist)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// 3. Delete Video from DB & Cloudinary
+app.delete('/api/videos/:id', async (req, res) => {
+  try {
+    const video = await Video.findById(req.params.id)
+    if (!video) return res.status(404).json({ error: "Video not found" })
+
+    // Delete from Cloudinary first
+    await cloudinary.uploader.destroy(video.cloudinaryId, { resource_type: 'video' })
+
+    // Delete from MongoDB
+    await Video.findByIdAndDelete(req.params.id)
+
+    res.json({ message: "Video deleted successfully" })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// Update video title or sequence
+app.patch('/api/videos/:id', async (req, res) => {
+  try {
+    const { title, sequence, isActive } = req.body
+    const updateData = {}
+
+    if (title !== undefined) updateData.title = title
+    if (sequence !== undefined) updateData.sequence = parseInt(sequence)
+    if (isActive !== undefined) updateData.isActive = isActive
+
+    const updatedVideo = await Video.findByIdAndUpdate(
+      req.params.id,
+      updateData,
+      { new: true }
+    )
+
+    if (!updatedVideo) return res.status(404).json({ error: "Video not found" })
+    res.json(updatedVideo)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
 // ========== START SERVER ==========
 app.listen(port, () => {
   console.log(
